@@ -1,0 +1,74 @@
+# shellcheck shell=bash
+
+_pkgname='baseg-retro-grub-theme'
+_theme_name='baseg-retro'
+_other_theme='baseg'
+_theme_path="/boot/grub/themes/${_theme_name}/theme.txt"
+_default_grub='/etc/default/grub'
+_grub_cfg='/boot/grub/grub.cfg'
+
+_set_grub_option() {
+  local key="$1" value="$2"
+
+  if [ -f "$_default_grub" ] && [ -s "$_default_grub" ] && [ -n "$(tail -c 1 "$_default_grub")" ]; then
+    printf '\n' >> "$_default_grub"
+  fi
+
+  if [ -f "$_default_grub" ]; then
+    sed -i -E "/^[[:space:]]*#?[[:space:]]*${key}=/d" "$_default_grub"
+  fi
+  printf '%s="%s"\n' "$key" "$value" >> "$_default_grub"
+}
+
+_current_theme() {
+  sed -nE 's|^[[:space:]]*GRUB_THEME="?([^"]*)"?[[:space:]]*$|\1|p' "$_default_grub" | head -n 1
+}
+
+_regen_grub_cfg() {
+  if command -v grub-mkconfig >/dev/null 2>&1 && [ -d /boot/grub ]; then
+    if ! grub-mkconfig -o "$_grub_cfg" >/dev/null 2>&1; then
+      printf 'warning: %s: could not regenerate %s; run: grub-mkconfig -o %s\n' "$_pkgname" "$_grub_cfg" "$_grub_cfg" >&2
+    fi
+  else
+    printf 'warning: %s: grub-mkconfig or /boot/grub not found; %s was updated but %s was not regenerated.\n' "$_pkgname" "$_default_grub" "$_grub_cfg" >&2
+  fi
+}
+
+_apply_theme() {
+  if [ ! -f "$_default_grub" ]; then
+    install -Dm644 /dev/null "$_default_grub"
+  fi
+
+  _set_grub_option GRUB_THEME "$_theme_path"
+
+  if ! grep -qE '^[[:space:]]*GRUB_GFXMODE=' "$_default_grub"; then
+    _set_grub_option GRUB_GFXMODE '1920x1080,auto'
+  fi
+
+  _regen_grub_cfg
+}
+
+post_install() {
+  _apply_theme
+}
+
+post_upgrade() {
+  [ -f "$_default_grub" ] || return 0
+  if [ "$(_current_theme)" = "$_theme_path" ]; then
+    _apply_theme
+  fi
+}
+
+pre_remove() {
+  [ -f "$_default_grub" ] || return 0
+  [ "$(_current_theme)" = "$_theme_path" ] || return 0
+
+  local replacement=''
+  local other_theme_path="/boot/grub/themes/${_other_theme}/theme.txt"
+  if [ -f "$other_theme_path" ]; then
+    replacement="$other_theme_path"
+  fi
+
+  _set_grub_option GRUB_THEME "$replacement"
+  _regen_grub_cfg
+}
